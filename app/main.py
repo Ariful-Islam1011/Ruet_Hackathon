@@ -74,7 +74,7 @@ async def _janitor():
 async def lifespan(_app: FastAPI):
     task = asyncio.ensure_future(_janitor())
     from .rules import llm
-    log.info("Night Watch up. LLM compiler %s (model %s)", "enabled" if llm.available() else "DISABLED", llm.MODEL)
+    log.info("Night Watch up. LLM compiler %s (provider %s, model %s)", "enabled" if llm.available() else "DISABLED", llm.PROVIDER, llm.MODEL)
     yield
     task.cancel()
 

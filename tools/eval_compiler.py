@@ -1,4 +1,4 @@
-"""Check the Claude rule compiler against tests/rule_cases.py (needs ANTHROPIC_API_KEY).
+"""Check the LLM rule compiler against tests/rule_cases.py (needs GEMINI_API_KEY or ANTHROPIC_API_KEY).
 
   python tools/eval_compiler.py            # default model (NW_MODEL)
   NW_MODEL=claude-haiku-5-5 python tools/eval_compiler.py
@@ -32,7 +32,7 @@ async def one(i, case):
 
 async def main():
     if not llm.available():
-        sys.exit("ANTHROPIC_API_KEY is not set")
+        sys.exit("No LLM key set (GEMINI_API_KEY or ANTHROPIC_API_KEY)")
     res = await asyncio.gather(*(one(i, c) for i, c in enumerate(CASES)))
     for i, ok, dt, msg in res:
         print(f"case{i:<3} {'ok ' if ok else 'BAD'} {dt:5.1f}s {msg}")

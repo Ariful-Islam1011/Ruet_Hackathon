@@ -13,14 +13,15 @@ risk desk's **spoken English rules** into exact rules, and returns the one corre
 
 - **Python 3.12** (3.11 also works), **FastAPI** + **uvicorn**: one process, one worker, all state of each night in memory
 - **orjson**: fast JSON
-- **anthropic** (official SDK): Claude compiles each spoken rule into the rule language
+- **google-genai** (Gemini API, default) or **anthropic** (Claude API): an LLM compiles each spoken rule into the rule language
 - **httpx**, **pytest**: tests and the replay tool
 - **Docker**, deployed on **Render** (`render.yaml`)
 
 ## AI used
 
-- **At runtime:** Claude via the Anthropic API compiles rule texts into JSON condition trees.
-  The main model is `claude-sonnet-5-5`, with `claude-haiku-5-5` as a second try. The prompt is in `app/rules/prompt.py`.
+- **At runtime:** Google **Gemini** (`gemini-2.5-flash`, then `gemini-2.5-flash-lite` as a second try) compiles rule
+  texts into JSON condition trees. Claude (`claude-sonnet-5-5`) can be used instead with `NW_PROVIDER=claude` and
+  `ANTHROPIC_API_KEY`. The prompt is in `app/rules/prompt.py`.
   A hand-written parser (`app/rules/parser.py`) is the fallback, and also gives an instant answer while Claude is still working.
 - **To build it:** the code was written with **Claude Code** (Anthropic, model Claude Opus 5.5) as the AI coding assistant.
   The team reviewed and tested it.
@@ -34,7 +35,8 @@ app/session.py      sequencer (order, duplicates, gap timeout, STALE_SEQ) + ledg
 app/features.py     every f.* feature of the keyword table, declared as data, one evaluator
 app/facts.py        event.* fields and built-in facts (account.*, txn.*, counterparty.*)
 app/rules/engine.py exact condition evaluation (strict types, missing -> false, NFC contains_any), priority/stop
-app/rules/compiler.py  background compile: Claude first, parser fallback, cache by rule text
+app/rules/compiler.py  background compile: LLM first, parser fallback, cache by rule text
+app/rules/llm.py       Gemini / Claude clients
 app/rules/outcome.py   deterministic decision / reason / freeze / stop words
 app/rules/parser.py    hand-written fallback parser for the §1.7 conventions
 ```
@@ -63,7 +65,7 @@ app/rules/parser.py    hand-written fallback parser for the §1.7 conventions
 
 ```bash
 pip install -r requirements-dev.txt
-export ANTHROPIC_API_KEY=...          # optional; without it the parser compiles the rules
+export GEMINI_API_KEY=...             # optional; without it the parser compiles the rules
 uvicorn app.main:app --port 8000 --workers 1
 ```
 
@@ -73,7 +75,7 @@ uvicorn app.main:app --port 8000 --workers 1
 pytest -q                                                       # unit + end-to-end tests
 python tools/replay.py --night Night_Watch_Night_0.json         # replay a night in-process
 python tools/replay.py --night Night_Watch_Night_0.json --base-url https://<service> --sessions 10
-python tools/eval_compiler.py                                   # check Claude's translations (needs the key)
+python tools/eval_compiler.py                                   # check the LLM's translations (needs the key)
 ```
 
 The Night 0 file isn't committed. Pass its path to the tools.
@@ -82,14 +84,15 @@ The Night 0 file isn't committed. Pass its path to the tools.
 
 1. On Render, create a **New → Blueprint** (or a Web Service with runtime **Docker**) from this repository.
    `render.yaml` sets up one instance with health check `/health`.
-2. Set the environment variable `ANTHROPIC_API_KEY` in the Render dashboard.
+2. Set the environment variable `GEMINI_API_KEY` in the Render dashboard (from aistudio.google.com).
 3. Keep **exactly one instance**, because all night state lives in process memory.
 4. The free plan sleeps after about 15 minutes idle. During the 48-hour evaluation, keep it awake with a paid
    instance or an uptime pinger hitting `/health` every 5 minutes.
 
-Optional environment variables: `NW_MODEL`, `NW_FALLBACK_MODEL`, `NW_LLM_TIMEOUT_S`, `NW_THINKING`
-(`off` or `adaptive`), `NW_LOG_LEVEL`.
+Optional environment variables: `NW_PROVIDER` (`gemini` or `claude`), `NW_MODEL`, `NW_FALLBACK_MODEL`,
+`NW_GEMINI_THINKING_BUDGET`, `NW_LLM_TIMEOUT_S`, `NW_LOG_LEVEL`.
 
 ## Credits
 
-FastAPI, Starlette, uvicorn, orjson, httpx, pytest, Anthropic Python SDK. The Claude models are by Anthropic.
+FastAPI, Starlette, uvicorn, orjson, httpx, pytest, Google Gen AI SDK, Anthropic Python SDK.
+Gemini models are by Google; Claude models are by Anthropic.

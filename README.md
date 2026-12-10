@@ -56,7 +56,7 @@ app/rules/parser.py    hand-written fallback parser for the §1.7 conventions
   - Freezes are permanent for the night.
 - **Rules.**
   - SESSION_START and RULES_UPDATE are ACKed immediately, and the ruleset compiles in the background.
-  - A money event that needs the rules waits up to 6.5 s for them. If they aren't ready, it uses the parser's result.
+  - A money event that needs the rules waits up to 4 s for them. If they aren't ready, it uses the parser's result.
   - The response's `facts` lists every fact or feature read by an enabled rule, with `null` for missing.
 - **Combining matches.** When several rules match, the most severe decision wins (DECLINE > HOLD > APPROVE), and
   `reason_codes` lists the matched rules' reasons in evaluation order. This choice is kept in one function,

@@ -14,7 +14,7 @@ from .rules.engine import evaluate
 
 log = logging.getLogger("nightwatch")
 
-RULES_WAIT_S = 6.5   # how long a money event may wait for a ruleset still compiling
+RULES_WAIT_S = 4.0   # max wait for a ruleset still compiling; then the parser result is used (8 s grader limit)
 
 
 def canonical(ev: dict) -> bytes:

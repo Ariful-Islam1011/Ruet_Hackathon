@@ -20,7 +20,7 @@ from tests.test_parser import _norm  # noqa: E402
 async def one(i, case):
     text, when, dec, reason, freeze, stop = case
     t0 = time.perf_counter()
-    out = await llm.compile_text(text)
+    out = await llm.compile_any(text)
     dt = time.perf_counter() - t0
     if out is None or not compiler.valid_condition(out.get("when")):
         return i, False, dt, f"no valid output: {out}"
@@ -33,7 +33,10 @@ async def one(i, case):
 async def main():
     if not llm.available():
         sys.exit("No LLM key set (GEMINI_API_KEY or ANTHROPIC_API_KEY)")
-    res = await asyncio.gather(*(one(i, c) for i, c in enumerate(CASES)))
+    res = []
+    for i, c in enumerate(CASES):            # one at a time: free tiers allow few requests per minute
+        res.append(await one(i, c))
+        print(f"case{i} {'ok' if res[-1][1] else 'BAD'} {res[-1][2]:.1f}s", flush=True)
     for i, ok, dt, msg in res:
         print(f"case{i:<3} {'ok ' if ok else 'BAD'} {dt:5.1f}s {msg}")
     good = sum(1 for r in res if r[1])

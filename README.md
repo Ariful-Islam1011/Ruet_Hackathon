@@ -19,8 +19,9 @@ risk desk's **spoken English rules** into exact rules, and returns the one corre
 
 ## AI used
 
-- **At runtime:** Google **Gemini** (`gemini-2.5-flash`, then `gemini-2.5-flash-lite` as a second try) compiles rule
-  texts into JSON condition trees. Claude (`claude-sonnet-5-5`) can be used instead with `NW_PROVIDER=claude` and
+- **At runtime:** Google **Gemini** compiles rule texts into JSON condition trees. It tries `gemini-3.5-flash`, then
+  `gemini-3.5-flash-lite` and `gemini-3.1-flash-lite` (free-tier quotas are per model), and waits and retries on
+  rate limits. On our 18 test rules Gemini translated every rule correctly. Claude (`claude-sonnet-5-5`) can be used instead with `NW_PROVIDER=claude` and
   `ANTHROPIC_API_KEY`. The prompt is in `app/rules/prompt.py`.
   A hand-written parser (`app/rules/parser.py`) is the fallback, and also gives an instant answer while Claude is still working.
 - **To build it:** the code was written with **Claude Code** (Anthropic, model Claude Opus 5.5) as the AI coding assistant.
@@ -89,7 +90,7 @@ The Night 0 file isn't committed. Pass its path to the tools.
 4. The free plan sleeps after about 15 minutes idle. During the 48-hour evaluation, keep it awake with a paid
    instance or an uptime pinger hitting `/health` every 5 minutes.
 
-Optional environment variables: `NW_PROVIDER` (`gemini` or `claude`), `NW_MODEL`, `NW_FALLBACK_MODEL`,
+Optional environment variables: `NW_PROVIDER` (`gemini` or `claude`), `NW_MODELS` (comma list), `NW_MODEL`,
 `NW_GEMINI_THINKING_BUDGET`, `NW_LLM_TIMEOUT_S`, `NW_LOG_LEVEL`.
 
 ## Credits

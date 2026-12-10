@@ -57,12 +57,11 @@ def _clean(c):
 
 
 async def _llm_compile(text: str):
-    for model in (llm.MODEL, llm.FALLBACK_MODEL):
-        out = await llm.compile_text(text, model)
-        if isinstance(out, dict) and valid_condition(out.get("when")):
-            return out
-        if out is not None:
-            log.warning("invalid LLM output for rule (%s): %s", model, str(out)[:300])
+    out = await llm.compile_any(text)
+    if isinstance(out, dict) and valid_condition(out.get("when")):
+        return out
+    if out is not None:
+        log.warning("invalid LLM output for rule: %s", str(out)[:300])
     return None
 
 

@@ -75,6 +75,8 @@ async def lifespan(_app: FastAPI):
     task = asyncio.ensure_future(_janitor())
     from .rules import llm
     log.info("Night Watch up. LLM compiler %s (provider %s, model %s)", "enabled" if llm.available() else "DISABLED", llm.PROVIDER, llm.MODEL)
+    if llm.available() and llm.PROVIDER == "gemini":
+        llm._gemini_client()
     yield
     task.cancel()
 

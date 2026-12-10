@@ -29,11 +29,20 @@ PROVIDER = _provider()
 TIMEOUT_S = float(os.getenv("NW_LLM_TIMEOUT_S", "20"))
 
 if PROVIDER == "gemini":
-    MODEL = os.getenv("NW_MODEL", "gemini-2.5-flash")
-    FALLBACK_MODEL = os.getenv("NW_FALLBACK_MODEL", "gemini-2.5-flash-lite")
+    # Free-tier quotas are per model, so several models are tried in turn.
+    MODELS = [m.strip() for m in os.getenv(
+        "NW_MODELS", "gemini-3.5-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite").split(",") if m.strip()]
 else:
-    MODEL = os.getenv("NW_MODEL", "claude-sonnet-5-5")
-    FALLBACK_MODEL = os.getenv("NW_FALLBACK_MODEL", "claude-haiku-5-5")
+    MODELS = [m.strip() for m in os.getenv("NW_MODELS", "claude-sonnet-5-5,claude-haiku-5-5").split(",") if m.strip()]
+if os.getenv("NW_MODEL"):
+    MODELS = [os.getenv("NW_MODEL")] + [m for m in MODELS if m != os.getenv("NW_MODEL")]
+MODEL = MODELS[0]
+
+if PROVIDER == "gemini":
+    # import at startup: loading the SDK takes ~2 s and must not block a request later
+    from google import genai as _genai  # noqa: F401
+    from google.genai import types as _gtypes  # noqa: F401
+RETRY_BUDGET_S = float(os.getenv("NW_RETRY_BUDGET_S", "25"))
 
 
 def available() -> bool:
@@ -102,7 +111,46 @@ async def _claude_compile(rule_text: str, model: str) -> str:
     return "".join(getattr(b, "text", "") for b in resp.content if getattr(b, "type", "") == "text")
 
 
-async def compile_text(rule_text: str, model: str | None = None) -> dict | None:
+class RateLimited(Exception):
+    def __init__(self, wait: float):
+        super().__init__(wait)
+        self.wait = wait
+
+
+def _retry_wait(e: Exception) -> float | None:
+    """Seconds Google/Anthropic ask us to wait on 429/503, or None if not a rate-limit error."""
+    msg = str(e)
+    if "429" not in msg and "RESOURCE_EXHAUSTED" not in msg and "503" not in msg and "UNAVAILABLE" not in msg:
+        return None
+    import re
+    m = re.search(r"retry in ([0-9.]+)s", msg)
+    return float(m.group(1)) if m else 3.0
+
+
+async def compile_any(rule_text: str) -> dict | None:
+    """Try every model; on rate limits wait as told and go round again, within RETRY_BUDGET_S."""
+    import asyncio
+    import time
+    deadline = time.monotonic() + RETRY_BUDGET_S
+    while True:
+        waits = []
+        for model in MODELS:
+            try:
+                out = await compile_text(rule_text, model, raise_rate_limit=True)
+            except RateLimited as r:
+                waits.append(r.wait)
+                continue
+            if out is not None:
+                return out
+        if not waits:
+            return None
+        pause = min(waits) + 0.5
+        if time.monotonic() + pause > deadline:
+            return None
+        await asyncio.sleep(pause)
+
+
+async def compile_text(rule_text: str, model: str | None = None, raise_rate_limit: bool = False) -> dict | None:
     """Return the parsed JSON for one rule, or None on any failure (the parser then takes over)."""
     if not available():
         return None
@@ -113,7 +161,11 @@ async def compile_text(rule_text: str, model: str | None = None) -> dict | None:
         else:
             text = await _claude_compile(rule_text, model)
     except Exception as e:  # noqa: BLE001 - rate limits, timeouts, auth: fall back to the parser
-        log.warning("LLM %s/%s failed: %r", PROVIDER, model, e)
+        wait = _retry_wait(e)
+        if wait is not None and raise_rate_limit:
+            log.info("LLM %s/%s rate-limited, retry in %.1fs", PROVIDER, model, wait)
+            raise RateLimited(wait)
+        log.warning("LLM %s/%s failed: %s", PROVIDER, model, str(e)[:300])
         return None
     try:
         return _extract_json(text)

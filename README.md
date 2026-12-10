@@ -79,7 +79,7 @@ python tools/replay.py --night Night_Watch_Night_0.json --base-url https://<serv
 python tools/eval_compiler.py                                   # check the LLM's translations (needs the key)
 ```
 
-The Night 0 file isn't committed. Pass its path to the tools.
+
 
 ## Deploy (Render)
 

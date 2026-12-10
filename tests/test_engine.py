@@ -74,3 +74,17 @@ def test_feature_windows_and_keys():
     assert compute("f.cust_amt_60m", ev, t, hist) == 500
     assert compute("f.last_memo", ev, t, hist) is MISSING
     assert compute("f.unknown_10m", ev, t, hist) is MISSING
+
+
+def test_reasons_only_from_winning_decision():
+    always = {"fact": "event.amount", "op": "gte", "value": 1}
+    rs = Ruleset("v", "APPROVE", "NONE", [
+        CompiledRule("R1", 1, always, "HOLD", "MULE_ACTIVITY"),
+        CompiledRule("R2", 2, always, "DECLINE", "CARD_TESTING"),
+        CompiledRule("R3", 3, always, "APPROVE", "NONE"),
+        CompiledRule("R4", 4, always, "DECLINE", "ACCOUNT_TAKEOVER"),
+    ])
+    res = evaluate(rs, lambda n: {"event.amount": 5}.get(n, MISSING))
+    assert res.decision == "DECLINE"
+    assert res.reason_codes == ["CARD_TESTING", "ACCOUNT_TAKEOVER"]
+    assert res.matched == ["R1", "R2", "R3", "R4"]

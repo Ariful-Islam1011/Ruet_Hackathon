@@ -58,9 +58,9 @@ app/rules/parser.py    hand-written fallback parser for the §1.7 conventions
   - SESSION_START and RULES_UPDATE are ACKed immediately, and the ruleset compiles in the background.
   - A money event that needs the rules waits up to 4 s for them. If they aren't ready, it uses the parser's result.
   - The response's `facts` lists every fact or feature read by an enabled rule, with `null` for missing.
-- **Combining matches.** When several rules match, the most severe decision wins (DECLINE > HOLD > APPROVE), and
-  `reason_codes` lists the matched rules' reasons in evaluation order. This choice is kept in one function,
-  `engine.combine`.
+- **Combining matches** (as clarified by the organizers). When several rules match, the strictest decision wins
+  (DECLINE > HOLD > APPROVE), and `reason_codes` lists the reasons of only the matched rules whose decision is the
+  winning one, in evaluation order. `matched_rules` still lists every matched rule. This is in `engine.combine`.
 
 ## Run locally
 

@@ -132,12 +132,15 @@ class Evaluation:
 
 def combine(matched: list, rs: Ruleset) -> Evaluation:
     """How several matched rules give one outcome. Kept in one place on purpose:
-    the most severe decision wins; reasons are the matched rules' reasons in order."""
+    the strictest decision wins (DECLINE > HOLD > APPROVE); reason_codes come only from the
+    matched rules whose decision is that winning decision, in evaluation order (organizer clarification)."""
     if not matched:
         return Evaluation(rs.default_decision, [rs.default_reason or "NONE"], [], False)
     decision = max((r.decision for r in matched), key=lambda d: SEVERITY.get(d, 0))
     reasons = []
     for r in matched:
+        if r.decision != decision:
+            continue
         if r.reason and r.reason != "NONE" and r.reason not in reasons:
             reasons.append(r.reason)
     if not reasons:

@@ -1,5 +1,4 @@
-# Night Watch — BYTE CITY AI Hackathon, RUET CSE Fest 2K27 (Mission 01)
-
+# Night Watch — BYTE CITY AI Hackathon, RUET CSE Fest 2K27 
 Night Watch is Byte City Bank's real-time fraud-rule engine. A grader streams simulated banking "nights" to
 `POST /decide`. For each event the service puts it in the right place in its night, keeps the ledger, turns the
 risk desk's **spoken English rules** into exact rules, and returns the one correct decision.

@@ -32,6 +32,12 @@ TYPE_WORDS = [
 RAIL_WORDS = {"npsb": "NPSB", "beftn": "BEFTN", "rtgs": "RTGS", "internal": "INTERNAL"}
 
 
+_ITEM = (r"(?:QQ\d+QQ|-?\d+|(?i:true|false|null|npsb|beftn|rtgs|internal|elderly|students?|salaried|business|"
+         r"general|expat famil(?:y|ies)|online|fraud|legit)|[A-Z][A-Z_0-9+\-]*)")
+_LIST_RE = re.compile(rf"((?:CONTAINSANY|\b(?i:(?:one|none) of(?: these)?))\s*:?\s*)"
+                      rf"({_ITEM}(?:\s*(?:,|\b(?i:or)\b|\b(?i:and)\b)\s*(?:(?i:the)\s+)?{_ITEM}(?![\w-]))*)")
+
+
 class _Ctx:
     def __init__(self):
         self.quotes: list[str] = []
@@ -52,6 +58,9 @@ def _protect(text: str, ctx: _Ctx) -> str:
     text = re.sub(r"\bmissing or null\b", "MISSINGORNULL", text, flags=re.I)
     text = re.sub(r"\bboth ends of the window included\b", "", text, flags=re.I)
     text = _EVENT_LIST_RE.sub(lambda m: m.group(0).replace(",", " ").replace(" or ", " ORX "), text)
+    text = re.sub(r",\s*((?:counting|including)\s+this\s+one)\s*,?", r" \1 ", text, flags=re.I)
+    text = re.sub(r"contains\s+any\s+of\s+these,?\s+ignoring\s+case\s*:?", "CONTAINSANY ", text, flags=re.I)
+    text = _LIST_RE.sub(lambda m: m.group(1) + re.sub(r"\s*(?:,|\bor\b|\band\b)\s*(?:the\s+)?", " LSEP ", m.group(2)), text)
     return text
 
 
@@ -107,7 +116,7 @@ def _split_items(s: str) -> list[str]:
         if not p:
             continue
         # a nested group with a colon swallows everything after it
-        if _INTRO_ALL.match(p) or _INTRO_ANY.match(p) or re.match(r".*:\s*$", p):
+        if _INTRO_ALL.match(p) or _INTRO_ANY.match(p) or ":" in p:
             rest = ", ".join(_strip(x) for x in parts[i:] if _strip(x))
             items.append(rest)
             break
@@ -115,7 +124,7 @@ def _split_items(s: str) -> list[str]:
     return items
 
 
-def _try_binary(s: str, word: str, ctx: _Ctx):
+def _try_binary(s: str, word: str, ctx: _Ctx, strict: bool = False):
     """Split 'A <word> B' at the position that parses best."""
     best = None
     for m in re.finditer(rf"\s+{word}\s+", s):
@@ -127,7 +136,7 @@ def _try_binary(s: str, word: str, ctx: _Ctx):
             return ca, cb
         if best is None and ca is not None and cb is not None:
             best = (ca, cb)
-    return best
+    return None if strict else best
 
 
 def _expr(s: str, ctx: _Ctx):
@@ -138,6 +147,12 @@ def _expr(s: str, ctx: _Ctx):
         return {"all": []}
     if _EMPTY_ANY.search(s) and len(s) < 90:
         return {"any": []}
+    items = _split_items(s)
+    if len(items) > 1:
+        conj = "any" if re.search(r",\s*or\s+(?!more|less)", s, re.I) and not re.search(r",\s*and\s+", s, re.I) else "all"
+        kids = [_expr(x, ctx) for x in items]
+        kids = [k for k in kids if k is not None]
+        return {conj: kids} if len(kids) > 1 else (kids[0] if kids else None)
     m = re.match(r"^it\s+is\s+not\s+the\s+case\s+that\s+", s, re.I) or re.match(r"^it'?s\s+not\s+the\s+case\s+that\s+", s, re.I)
     if m:
         inner = _expr(s[m.end():], ctx)
@@ -158,12 +173,13 @@ def _expr(s: str, ctx: _Ctx):
         pair = _try_binary(s[m.end():], "or", ctx)
         if pair:
             return {"any": list(pair)}
-    items = _split_items(s)
-    if len(items) > 1:
-        conj = "any" if re.search(r",\s*or\s+(?!more|less)", s, re.I) and not re.search(r",\s*and\s+", s, re.I) else "all"
-        kids = [_expr(x, ctx) for x in items]
-        kids = [k for k in kids if k is not None]
-        return {conj: kids} if len(kids) > 1 else (kids[0] if kids else None)
+    for word, conj in (("and", "all"), ("or", "any")):
+        pair = _try_binary(s, word, ctx, strict=True)
+        if pair:
+            out = []
+            for c in pair:
+                out.extend(c[conj] if isinstance(c, dict) and conj in c and len(c) == 1 else [c])
+            return {conj: out}
     leaf = _leaf(s, ctx, probe=True)
     if leaf is not None:
         return leaf
@@ -207,7 +223,7 @@ def _list_values(s: str, ctx: _Ctx):
     if re.search(r"empty list", s, re.I):
         return []
     vals = []
-    for part in re.split(r"\s*,\s*|\s+or\s+|\s+and\s+", s):
+    for part in re.split(r"\s*LSEP\s*|\s*,\s*|\s+or\s+|\s+and\s+", s):
         part = part.strip(" ,.;:")
         if not part:
             continue
@@ -242,7 +258,7 @@ def _enum_word(w: str):
 
 _COMPARATORS = [
     (re.compile(r"\bis\s+MISSINGORNULL\b|\bMISSINGORNULL\b", re.I), "is_missing", None),
-    (re.compile(r"\bcontains\s+any\s+of\s+these,?\s+ignoring\s+case\s*:?\s*(?P<list>.+)$", re.I), "contains_any", "list"),
+    (re.compile(r"\bCONTAINSANY\s*(?P<list>.+)$"), "contains_any", "list"),
     (re.compile(r"\b(?:is|are|was)\s+none\s+of\s+(?P<list>.+)$", re.I), "not_in", "list"),
     (re.compile(r"\b(?:is|are|was)\s+(?:one|any)\s+of\s+(?P<list>.+)$", re.I), "in", "list"),
     (re.compile(r"\b(?:is|was)\s+not\s+equal\s+to\s+(?P<val>.+)$", re.I), "neq", "val"),
@@ -291,7 +307,7 @@ def _leaf(s: str, ctx: _Ctx, probe: bool):
             if probe:
                 return None
             ctx.complete = False
-            continue
+            fact = "x.unknown"
         if fact == "event.customer.age_band" and kind == "num":
             continue
         return {"fact": fact, "op": op, "value": value}
@@ -314,7 +330,7 @@ def _bool_statement(low: str, ctx: _Ctx):
         return {"fact": "counterparty.is_new", "op": "eq", "value": True}
     if re.search(r"\b(?:paid|sent\s+money\s+to)\s+(?:this\s+payee\s+)?before\b|payee\s+(?:is|was)\s+not\s+new", low):
         return {"fact": "counterparty.is_new", "op": "eq", "value": False}
-    if re.search(r"confirmed\s+(?:as\s+)?(?:a\s+)?fraud", low):
+    if re.search(r"confirmed\b.*\bfraud|fraudster", low):
         return {"fact": "counterparty.confirmed_fraud", "op": "eq", "value": not re.search(r"\bnot\b|\bnever\b", low)}
     if re.search(r"\bhome\b", low) and re.search(r"\b(?:made|done|happen|place|geo|city|district|from)\b", low):
         return {"fact": "txn.geo_is_home", "op": "eq", "value": not _neg(low)}
@@ -437,11 +453,13 @@ def _fact(phrase: str, full: str, op: str, value):
         return "f.last_out_memo" if re.search(r"cash", p) else "f.last_memo"
 
     # --- built-in facts ----------------------------------------------------
+    if re.search(r"payee\s+is\s+new|never\s+paid|new\s+payee", p):
+        return "counterparty.is_new"
     if re.search(r"balance|could\s+still\s+spend|available", p):
         return "account.balance"
     if re.search(r"\bhour\b|o'?clock", p):
         return "txn.hour"
-    if re.search(r"percent|%|percentage", p) and re.search(r"average|monthly", p):
+    if re.search(r"percent|%|percentage", full) and re.search(r"average|monthly", p):
         return "txn.amount_pct_of_monthly_avg"
     if re.search(r"first\s+paid|first\s+sent", p) and re.search(r"days?", full):
         return "counterparty.first_seen_days"

@@ -5,6 +5,7 @@ import asyncio
 import logging
 import os
 import time
+from contextlib import asynccontextmanager
 
 import orjson
 from fastapi import FastAPI, Request
@@ -69,8 +70,13 @@ async def _janitor():
             SESSIONS.pop(sid, None)
 
 
-@app.on_event("startup")
-async def _startup():
-    asyncio.ensure_future(_janitor())
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    task = asyncio.ensure_future(_janitor())
     from .rules import llm
     log.info("Night Watch up. LLM compiler %s (model %s)", "enabled" if llm.available() else "DISABLED", llm.MODEL)
+    yield
+    task.cancel()
+
+
+app.router.lifespan_context = lifespan

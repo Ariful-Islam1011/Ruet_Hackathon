@@ -232,3 +232,20 @@ def test_features_see_history_before_rules_update():
             assert b["decision"] == "DECLINE" and b["facts"] == {"f.failed_logins_20m": 2}
             assert b["actions"] == []
     run(go())
+
+
+def test_consecutive_lost_events_cost_one_gap():
+    async def go():
+        import time
+        n = Night([], gap_ms=600)
+        async with client() as c:
+            await post(c, n.start())
+            t0 = time.perf_counter()
+            s, b = await post(c, n.transfer(5, 8, 1000))      # seqs 2, 3 and 4 never arrive
+            dt = time.perf_counter() - t0
+            assert s == 200 and b["balance_after"] == 79000
+            assert dt < 1.1, f"waited {dt:.2f}s: one gap timeout expected, not three"
+            for late in (2, 3, 4):
+                s, b = await post(c, n.transfer(late, late, 10))
+                assert s == 409 and b == {"error": "STALE_SEQ"}
+    run(go())

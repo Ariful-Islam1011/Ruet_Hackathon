@@ -14,7 +14,8 @@ from .rules.engine import evaluate
 
 log = logging.getLogger("nightwatch")
 
-RULES_WAIT_S = 4.0   # max wait for a ruleset still compiling; then the parser result is used (8 s grader limit)
+RULES_WAIT_S = 4.0     # max wait for a ruleset still compiling; then the parser result is used
+ANSWER_BY_S = 6.0      # every reply should leave by this long after its request arrived (grader limit: 8 s)
 
 
 def canonical(ev: dict) -> bytes:
@@ -39,7 +40,7 @@ class Session:
         self.next_expected = 1
         self.replies: dict[int, Reply] = {}
         self.payloads: dict[int, bytes] = {}
-        self.parked: dict[int, tuple] = {}       # seq -> (canon, ev, future)
+        self.parked: dict[int, tuple] = {}       # seq -> (canon, ev, future, arrival monotonic time)
         self.given_up: set[int] = set()
         self.draining = False
         self.gap_task: asyncio.Task | None = None
@@ -84,7 +85,7 @@ class Session:
         if seq in self.given_up or seq < self.next_expected:
             return Reply(409, {"error": "STALE_SEQ"})
         fut = asyncio.get_running_loop().create_future()
-        self.parked[seq] = (canon, ev, fut)
+        self.parked[seq] = (canon, ev, fut, time.monotonic())
         self._kick()
         return fut
 
@@ -107,9 +108,13 @@ class Session:
             return
         self.gap_task = None
         if self.next_expected == waiting_for and waiting_for not in self.parked and self.parked and not self.draining:
-            log.info("session %s: giving up seq %s", self.id, waiting_for)
-            self.given_up.add(waiting_for)
-            self.next_expected += 1
+            # give up every missing seq before the earliest waiting one at once, so consecutive
+            # lost events cost one gap timeout in total, not one each
+            first_waiting = min(self.parked)
+            lost = list(range(self.next_expected, first_waiting))
+            log.info("session %s: giving up seq %s", self.id, lost)
+            self.given_up.update(lost)
+            self.next_expected = first_waiting
         self._kick()
 
     async def _drain(self) -> None:
@@ -119,12 +124,15 @@ class Session:
                 self.gap_task = None
             while self.next_expected in self.parked:
                 seq = self.next_expected
-                canon, ev, fut = self.parked[seq]
+                canon, ev, fut, arrived = self.parked[seq]
                 try:
-                    reply = await self.process(ev)
-                except Exception:  # never leave a request hanging
+                    reply = await self.process(ev, arrived)
+                except Exception:  # never leave a request hanging, and never pretend success on money
                     log.exception("session %s seq %s: processing failed", self.id, seq)
-                    reply = Reply(200, ack())
+                    if ev.get("type") in MONEY_IN or ev.get("type") in MONEY_OUT:
+                        reply = Reply(500, {"error": "INTERNAL_ERROR"})
+                    else:
+                        reply = Reply(200, ack())   # the correct answer for every non-money event
                 self.replies[seq] = reply
                 self.payloads[seq] = canon
                 del self.parked[seq]
@@ -136,7 +144,7 @@ class Session:
         self._arm_gap_timer()
 
     # ------------------------------------------------------------------ processing
-    async def process(self, ev: dict) -> Reply:
+    async def process(self, ev: dict, arrived: float | None = None) -> Reply:
         etype = ev["type"]
         t = parse_ts(ev["ts"])
         seq = ev["seq"]
@@ -149,7 +157,7 @@ class Session:
         elif etype in MONEY_IN:
             reply = self._money_in(ev)
         elif etype in MONEY_OUT:
-            reply = await self._money_out(ev, t)
+            reply = await self._money_out(ev, t, arrived)
         else:
             if etype == "ANALYST_VERDICT":
                 self._verdict(ev)
@@ -171,7 +179,7 @@ class Session:
             "explanation": f"Incoming {ev['type']} of {ev['amount']} Taka credited; incoming money is always approved.",
         })
 
-    async def _money_out(self, ev: dict, t: int) -> Reply:
+    async def _money_out(self, ev: dict, t: int, arrived: float | None = None) -> Reply:
         acct = ev["account_id"]
         amount = ev["amount"]
         avail = self.balance.get(acct, 0)
@@ -187,7 +195,10 @@ class Session:
                 "explanation": f"Available balance {avail} is lower than the amount {amount}.",
             })
 
-        rs = await self.rules.get(RULES_WAIT_S) if self.rules else compiler.empty()
+        wait = RULES_WAIT_S
+        if arrived is not None:   # time already spent waiting for earlier seqs counts against the budget
+            wait = max(0.0, min(RULES_WAIT_S, ANSWER_BY_S - (time.monotonic() - arrived)))
+        rs = await self.rules.get(wait) if self.rules else compiler.empty()
         ctx = FactContext(ev, t, self.history, avail, self)
         res = evaluate(rs, ctx.get)
         facts = {}
